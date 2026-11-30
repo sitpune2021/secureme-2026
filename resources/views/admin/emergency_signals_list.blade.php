@@ -433,15 +433,15 @@
                                             </td>
 
                                             <td>
-
-                                                {{ \Carbon\Carbon::parse($signal->created_at)->format('d M Y') }}
+                                                {{ \Carbon\Carbon::parse($signal->created_at)
+                                                    ->format('d M Y') }}
 
                                                 <br>
 
                                                 <small class="text-muted">
-                                                    {{ \Carbon\Carbon::parse($signal->created_at)->format('h:i A') }}
+                                                    {{ \Carbon\Carbon::parse($signal->created_at)
+                                                        ->format('h:i:s A') }}
                                                 </small>
-
                                             </td>
                                            
                                             <td>
