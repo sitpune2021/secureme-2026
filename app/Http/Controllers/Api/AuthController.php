@@ -98,14 +98,98 @@ class AuthController extends Controller
             }
         }
 
+        // public function login(Request $request)
+        // {
+        //     try {
+
+        //         $validator = Validator::make($request->all(), [
+
+        //             'email'    => 'required|email',
+        //             'password' => 'required|min:6',
+
+        //         ]);
+
+        //         if ($validator->fails()) {
+
+        //             return response()->json([
+        //                 'status' => false,
+        //                 'message' => 'Validation Error',
+        //                 'errors' => $validator->errors()
+        //             ], 422);
+        //         }
+
+        //         $email = strtolower(trim($request->email));
+
+        //         $user = User::where('email', $email)->first();
+
+        //         if (!$user || !Hash::check($request->password, $user->password)) {
+
+        //             return response()->json([
+        //                 'status' => false,
+        //                 'message' => 'Invalid email or password'
+        //             ], 401);
+        //         }
+
+        //         if (!$user->is_active) {
+
+        //             return response()->json([
+        //                 'status' => false,
+        //                 'message' => 'Your account is inactive'
+        //             ], 403);
+        //         }
+
+        //         // Remove old tokens
+        //         $user->tokens()->delete();
+
+        //         // Generate new token
+        //         $token = $user->createToken('auth_token')->plainTextToken;
+
+        //         return response()->json([
+
+        //             'status' => true,
+        //             'message' => 'Login successful',
+
+        //             'data' => [
+
+        //                 'token' => $token,
+
+        //                 'user' => [
+
+        //                     'id' => $user->id,
+        //                     'name' => $user->name,
+        //                     'email' => $user->email,
+        //                     'phone_no' => $user->phone_no,
+        //                     'user_role' => $user->user_role,
+        //                     'profile_image' => $user->profile_image
+        //                         ? url('admin-assets/img/users/' . $user->profile_image)
+        //                         : null,
+        //                 ]
+        //             ]
+
+        //         ], 200);
+
+        //     } catch (\Throwable $e) {
+
+        //         Log::error('Login Error: ' . $e->getMessage());
+
+        //         return response()->json([
+        //             'status' => false,
+        //             'message' => 'Something went wrong'
+        //         ], 500);
+        //     }
+        // }
+
+         
         public function login(Request $request)
         {
             try {
 
                 $validator = Validator::make($request->all(), [
 
-                    'email'    => 'required|email',
-                    'password' => 'required|min:6',
+                    'email'     => 'required|email',
+                    'password'  => 'required|min:6',
+                    'latitude'  => 'required|numeric|between:-90,90',
+                    'longitude' => 'required|numeric|between:-180,180',
 
                 ]);
 
@@ -138,6 +222,12 @@ class AuthController extends Controller
                     ], 403);
                 }
 
+                // Update user's current location
+                $user->latitude = $request->latitude;
+                $user->longitude = $request->longitude;
+                $user->last_location_update = now();
+                $user->save();
+
                 // Remove old tokens
                 $user->tokens()->delete();
 
@@ -160,9 +250,15 @@ class AuthController extends Controller
                             'email' => $user->email,
                             'phone_no' => $user->phone_no,
                             'user_role' => $user->user_role,
+
                             'profile_image' => $user->profile_image
                                 ? url('admin-assets/img/users/' . $user->profile_image)
                                 : null,
+
+                            'latitude' => $user->latitude,
+                            'longitude' => $user->longitude,
+                            'last_location_update' => $user->last_location_update,
+
                         ]
                     ]
 
@@ -801,6 +897,8 @@ class AuthController extends Controller
                         'signal_status' => 'Active',
                         'latitude'      => $request->latitude,
                         'longitude'     => $request->longitude,
+                        'created_at'    => now('Asia/Kolkata'),
+                        'updated_at'    => now('Asia/Kolkata'),
                     ]);
 
                     // 2. Find responders within 1 km
@@ -979,6 +1077,11 @@ class AuthController extends Controller
                         if ($distance > 1) {
                             return null;
                         }
+
+                        // Only show alerts within 5 km
+                        // if ($distance > 5) {
+                        //     return null;
+                        // }
 
                         $person = $signal->user;
 
