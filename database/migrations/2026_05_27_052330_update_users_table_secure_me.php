@@ -30,7 +30,7 @@ return new class extends Migration
             // Foreign Key
             $table->foreign('community_id')
                   ->references('id')
-                  ->on('communities')
+                  ->on('community')
                   ->nullOnDelete();
         });
     }
