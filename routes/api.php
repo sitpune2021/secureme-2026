@@ -59,6 +59,8 @@ Route::prefix('auth')->group(function () {
                 [AuthController::class, 'getSignalStatus']
             );
 
+            Route::get('my-sos-status', [AuthController::class, 'mySosStatus']);
+            
             // Community Routes
             Route::post('community/create', [AuthController::class, 'createCommunity']);
 
