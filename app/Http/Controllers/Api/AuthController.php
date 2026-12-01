@@ -943,7 +943,7 @@ class AuthController extends Controller
                             'group_id'   => $group->id,
                             'user_id'    => $user->id,
                             'role'       => 'owner',
-                            'status'     => 'approved',
+                            'status'     => 'pending',
                             'joined_at'  => $now,
                             'created_at' => $now,
                             'updated_at' => $now,
@@ -1294,15 +1294,45 @@ class AuthController extends Controller
                     ]);
 
                     // 6. Use the actual enum values from your database
-                    $member->status = $action === 'accept'
-                        ? 'approved'
-                        : 'rejected';
+                    // $member->status = $action === 'accept'
+                    //     ? 'approved'
+                    //     : 'rejected';
 
-                    $member->joined_at = $action === 'accept'
-                        ? now()
-                        : null;
+                    // $member->joined_at = $action === 'accept'
+                    //     ? now()
+                    //     : null;
 
-                    $member->save();
+                    // $member->save();
+                    // 6. Update BOTH owner and member status
+
+                        $newStatus = $action === 'accept'
+                            ? 'approved'
+                            : 'rejected';
+
+                        // Update responder (member)
+                        $member->status = $newStatus;
+
+                        $member->joined_at = $action === 'accept'
+                            ? now()
+                            : null;
+
+                        $member->save();
+
+                        // Update SOS creator (owner)
+                        $owner = EmergencyGroupMember::where('group_id', $group->id)
+                            ->where('role', 'owner')
+                            ->lockForUpdate()
+                            ->first();
+
+                        if ($owner) {
+                            $owner->status = $newStatus;
+
+                            $owner->joined_at = $action === 'accept'
+                                ? now()
+                                : null;
+
+                            $owner->save();
+                        }
 
                     return [
                         'error' => false,
@@ -1347,6 +1377,7 @@ class AuthController extends Controller
             }
         }
         
+       
         public function updateResponseStatus(Request $request)
         {
             $validator = Validator::make($request->all(), [
@@ -1366,7 +1397,6 @@ class AuthController extends Controller
             try {
                 $user = $request->user();
 
-                // Only Police, Gym Person and Defense can update responder status.
                 if (!in_array($user->user_role, ['Police', 'Gym_Person', 'Defense'])) {
                     return response()->json([
                         'status' => false,
@@ -1375,6 +1405,8 @@ class AuthController extends Controller
                 }
 
                 $result = DB::transaction(function () use ($request, $user) {
+
+                    // 1. Get responder response
                     $response = EmergencyResponse::where('id', $request->response_id)
                         ->where('user_id', $user->id)
                         ->lockForUpdate()
@@ -1388,6 +1420,7 @@ class AuthController extends Controller
                         ];
                     }
 
+                    // 2. Get emergency signal
                     $signal = EmergencySignal::find($response->signal_id);
 
                     if (!$signal) {
@@ -1398,7 +1431,6 @@ class AuthController extends Controller
                         ];
                     }
 
-                    // Do not allow updates after the SOS is resolved.
                     if ($signal->signal_status !== 'Active') {
                         return [
                             'error' => true,
@@ -1407,7 +1439,7 @@ class AuthController extends Controller
                         ];
                     }
 
-                    // Only an accepted, ongoing response can be updated.
+                    // 3. Allow only accepted and ongoing responses
                     if (
                         $response->status !== 'in_progress' ||
                         !in_array($response->response_action, [
@@ -1425,18 +1457,17 @@ class AuthController extends Controller
 
                     $action = $request->action;
 
+                    // 4. Update emergency response action
                     $response->response_action = $action;
 
-                    if ($request->filled('notes')) {
-                        $response->response_notes = $request->notes;
-                    } else {
-                        $response->response_notes = match ($action) {
+                    $response->response_notes = $request->filled('notes')
+                        ? $request->notes
+                        : match ($action) {
                             'on_the_way' => 'Responder is on the way.',
                             'arrived' => 'Responder has arrived at the location.',
                             'help_completed' => 'Emergency assistance completed.',
                             'unable_to_help' => 'Responder is unable to help.',
                         };
-                    }
 
                     $response->status = in_array($action, [
                         'help_completed',
@@ -1445,7 +1476,32 @@ class AuthController extends Controller
 
                     $response->save();
 
-                    // Mark the SOS resolved only when help is completed.
+                    // 5. Find emergency group
+                    $group = EmergencyGroup::where('signal_id', $signal->id)
+                        ->first();
+
+                    if ($group) {
+
+                        // Update both owner and member status
+                        // ENUM: pending, approved, rejected
+
+                        // Update both owner and member status
+
+                            $memberStatus = match ($action) {
+                                'on_the_way', 'arrived' => 'approved',
+                                'help_completed' => 'completed',
+                                'unable_to_help' => 'rejected',
+                            };
+
+                            $updatedMembers = EmergencyGroupMember::where('group_id', $group->id)
+                                ->whereIn('role', ['owner', 'member'])
+                                ->update([
+                                    'status' => $memberStatus,
+                                    'updated_at' => now(),
+                                ]);
+                    }
+
+                    // 6. Resolve SOS only after help completed
                     if ($action === 'help_completed') {
                         $signal->signal_status = 'Resolved';
                         $signal->save();
@@ -1455,6 +1511,7 @@ class AuthController extends Controller
                         'error' => false,
                         'response' => $response,
                         'signal' => $signal,
+                        'group' => $group,
                     ];
                 });
 
@@ -1473,6 +1530,7 @@ class AuthController extends Controller
                     'data' => [
                         'response_id' => $response->id,
                         'signal_id' => $result['signal']->signal_id,
+                        'group_id' => $result['group']?->id,
                         'responder_id' => $user->id,
                         'responder_name' => $user->name,
                         'responder_role' => $user->user_role,
@@ -1483,15 +1541,19 @@ class AuthController extends Controller
                         'updated_at' => $response->updated_at,
                     ],
                 ]);
+
             } catch (\Throwable $th) {
+
                 Log::error('Response Status Update Error: ' . $th->getMessage());
 
                 return response()->json([
                     'status' => false,
                     'message' => 'Unable to update emergency status.',
+                    'error' => $th->getMessage(),
                 ], 500);
             }
         }
+
         
         // Only the person who created this SOS can view its tracking details.
         public function getSignalStatus(Request $request, string $signalId)
@@ -1635,6 +1697,58 @@ class AuthController extends Controller
                 return response()->json(['status' => false, 'message' => 'Error processing contacts.'], 500);
             }
         }
+
+       public function mySosStatus(Request $request)
+{
+    try {
+
+        // Logged-in user
+        $user = $request->user();
+
+        // Check user role
+        if (!in_array($user->user_role, ['General_User', 'User'])) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Only general users can check SOS status.'
+            ], 403);
+        }
+
+        // Get only logged-in user's SOS groups
+        $groups = DB::table('emergency_group_members as egm')
+            ->join('emergency_groups as eg', 'eg.id', '=', 'egm.group_id')
+            ->join('emergency_signals as es', 'es.id', '=', 'eg.signal_id')
+            ->where('egm.user_id', $user->id)
+            ->where('egm.role', 'owner')
+            ->select(
+                'egm.group_id',
+                'egm.user_id',
+                'egm.role',
+                'egm.status as member_status',
+                'eg.group_name',
+                'es.id as signal_record_id',
+                'es.signal_id',
+                'es.signal_status',
+                'es.created_at'
+            )
+            ->orderBy('es.id', 'desc')
+            ->get();
+
+        return response()->json([
+            'status' => true,
+            'message' => 'SOS status fetched successfully.',
+            'data' => $groups
+        ], 200);
+
+    } catch (\Throwable $th) {
+
+        Log::error('My SOS Status Error: ' . $th->getMessage());
+
+        return response()->json([
+            'status' => false,
+            'message' => 'Unable to fetch SOS status.'
+        ], 500);
+    }
+}
 
 
 }

@@ -21,8 +21,12 @@ return new class extends Migration {
             $table->enum('role', ['owner', 'member'])
                 ->default('member');
 
-            $table->enum('status', ['pending', 'approved', 'rejected'])
-                ->default('pending');
+            $table->enum('status', [
+                'pending',
+                'approved',
+                'rejected',
+                'completed'
+            ])->default('pending');
 
             $table->timestamp('joined_at')->nullable();
 
